@@ -3,10 +3,14 @@
 Chatbot que **consulta y modifica una base de datos PostgreSQL usando lenguaje natural**. Escribes una pregunta como *«¿qué empleado vendió más en 2007?»*, el modelo **Google Gemini** la traduce a SQL, la app **valida** ese SQL, lo ejecuta en **PostgreSQL 18 (Neon)** y te responde en español con los datos. Los cambios (agregar, modificar o borrar) muestran una **vista previa** y no se aplican hasta que los confirmas.
 
 - **App en vivo:** https://tsql-chatbot.onrender.com
+- **Video (3:43):** https://youtu.be/exSZj5WX7Hs
+- **Artículos en dev.to:** [De una pregunta en español a SQL seguro](https://dev.to/keylalopezz/de-una-pregunta-en-espanol-a-sql-seguro-construi-un-chatbot-que-consulta-y-modifica-postgresql-con-1g4l) (Keyla) · [Del commit a producción sin tocar la consola](https://dev.to/adriansalasepis/del-commit-a-produccion-sin-tocar-la-consola-desplegue-un-chatbot-sql-con-terraform-neon-render-goh) (Adrian)
 - **Datos:** la base de ejemplo **TSQL** del curso Base de Datos II (clientes, productos, órdenes, empleados), migrada de SQL Server a PostgreSQL.
 - **Despliegue 100 % automatizado:** Terraform crea la base en Neon y el servicio en Render; GitHub Actions prueba, despliega y verifica cada cambio.
 
 > Actividad Grupal 01 – Unidad III, Base de Datos II (UPT). Equipo: Keyla Noelia Lopez Ojeda y Adrian Fabricio Salas Acuña.
+
+[![Video: Chat TSQL en menos de 4 minutos](https://img.youtube.com/vi/exSZj5WX7Hs/maxresdefault.jpg)](https://youtu.be/exSZj5WX7Hs)
 
 ![Chat TSQL respondiendo una consulta](docs/img/app-consulta.png)
 
