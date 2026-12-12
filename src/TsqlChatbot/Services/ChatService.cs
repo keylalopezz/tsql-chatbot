@@ -207,7 +207,8 @@ public sealed class ChatService(ILanguageModel model, ISchemaCatalog schema, IQu
             RowsAffected = preview.RowsAffected, Columns = preview.Columns, Rows = preview.Rows, ElapsedMs = preview.ElapsedMs, Corrected = corrected,
             Answer = preview.RowsAffected == 0
                 ? "Este cambio no afectaría ninguna fila. Revisa el SQL antes de confirmar."
-                : $"Este {Op(guard.Kind)} afectaría {Plural(preview.RowsAffected, "fila", "filas")}. ¿Lo aplico?",
+                : $"Este {Op(guard.Kind)} afectaría {Plural(preview.RowsAffected, "fila", "filas")}. ¿Lo aplico?"
+                  + (guard.Kind == SqlKind.Insert ? " (el id definitivo lo asigna la base al aplicar)" : ""),
         };
     }
 

@@ -28,7 +28,12 @@ function highlight(code, sql) {
 }
 
 function formatSql(sql) {
-  return sql.replace(/\s+(FROM|WHERE|JOIN|LEFT JOIN|INNER JOIN|GROUP BY|ORDER BY|HAVING|LIMIT|SET|VALUES|RETURNING)\b/gi, "\n$1");
+  // Salto de línea antes de cada cláusula, salvo dentro de paréntesis como EXTRACT(year FROM ...).
+  return sql.replace(/\s+(FROM|WHERE|JOIN|LEFT JOIN|INNER JOIN|GROUP BY|ORDER BY|HAVING|LIMIT|SET|VALUES|RETURNING)\b/gi, (m, kw, offset) => {
+    const before = sql.slice(0, offset);
+    const depth = (before.match(/\(/g) || []).length - (before.match(/\)/g) || []).length;
+    return depth > 0 ? m : "\n" + kw;
+  });
 }
 
 function renderTable(container, columns, rows, truncated) {
@@ -36,7 +41,9 @@ function renderTable(container, columns, rows, truncated) {
   const table = el("table");
   const head = el("tr");
   columns.forEach((c) => head.append(el("th", null, c)));
-  table.append(el("thead")).append(head);
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead);
   const body = el("tbody");
   const showRows = (n) => {
     body.replaceChildren();
@@ -110,7 +117,7 @@ function addAnswer(res) {
     const decide = async (approve) => {
       apply.disabled = cancel.disabled = true;
       const out = await post("/api/confirm", { token: res.token, approve });
-      actions.replaceChildren(el("span", "muted", approve ? "Respuesta del servidor:" : ""));
+      actions.replaceChildren(el("span", "muted", approve ? "Confirmaste el cambio." : "Cancelaste el cambio."));
       addAnswer(out);
     };
     apply.onclick = () => decide(true);
