@@ -56,6 +56,18 @@ flowchart LR
 | Cambia la ciudad del empleado 1 a Tacna | `UPDATE hr.employees ...` → **rechazado por PostgreSQL**: el rol no tiene permiso |
 | ¿Cuál es la capital de Francia? | No genera SQL: responde que solo atiende preguntas sobre la base |
 
+## Capturas
+
+| Pregunta de seguimiento (funciones de ventana) | Vista previa de un cambio |
+|---|---|
+| ![Seguimiento](docs/img/app-seguimiento.png) | ![Confirmación](docs/img/app-confirmacion.png) |
+| **El rol de la app no puede tocar `hr.employees`** | **En el celular** |
+| ![Permiso denegado](docs/img/app-permiso.png) | <img src="docs/img/app-movil.png" alt="Vista móvil" width="260"> |
+
+| Pipeline: pruebas → despliegue → verificación | Estado de Terraform cifrado como artefacto |
+|---|---|
+| ![ci-cd](docs/img/gh-cicd.png) | ![infra](docs/img/gh-infra-resumen.png) |
+
 ## Arquitectura y nube
 
 | Pieza | Servicio | Detalle |
