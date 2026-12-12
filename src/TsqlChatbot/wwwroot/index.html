@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat TSQL · Habla con tu base de datos</title>
+  <meta name="description" content="Chatbot que consulta y modifica la base TSQL en PostgreSQL usando lenguaje natural con Gemini.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231f5eff'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>SQL</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">SQL</span>
+      <div>
+        <h1>Chat TSQL</h1>
+        <p>Pregunta en español: el chatbot escribe el SQL, lo valida y lo ejecuta en PostgreSQL.</p>
+      </div>
+    </div>
+    <button id="toggleSchema" class="ghost" type="button" aria-expanded="false">Ver esquema</button>
+  </header>
+
+  <div class="layout">
+    <aside id="schema" class="schema" aria-label="Esquema de la base de datos">
+      <h2>Base TSQL</h2>
+      <p class="muted">Tablas y vistas que puede usar el chatbot.</p>
+      <div id="schemaList" class="schema-list"><p class="muted">Cargando…</p></div>
+    </aside>
+
+    <main class="chat">
+      <section id="messages" class="messages" aria-live="polite">
+        <div class="welcome">
+          <h2>¿Qué quieres saber de las ventas?</h2>
+          <p>Las consultas se ejecutan directo. Los cambios (agregar, modificar o borrar) muestran una vista previa y esperan tu confirmación.</p>
+          <div class="chips" id="chips">
+            <button type="button">¿Cuáles son los 5 productos que más dinero generaron?</button>
+            <button type="button">¿Cuántos clientes hay por país? Ordénalo de mayor a menor</button>
+            <button type="button">¿Qué empleado vendió más en 2007?</button>
+            <button type="button">Ventas totales por mes en 2008</button>
+            <button type="button">Agrega un transportista llamado Rapido Tacna con teléfono (052) 555-0101</button>
+            <button type="button">Sube 5% el precio de los productos de la categoría Beverages</button>
+          </div>
+        </div>
+      </section>
+
+      <form id="form" class="composer" autocomplete="off">
+        <textarea id="question" rows="1" maxlength="500" placeholder="Ejemplo: ¿qué clientes de Alemania compraron en 2008?" aria-label="Tu pregunta"></textarea>
+        <button id="send" type="submit">Enviar</button>
+      </form>
+      <footer class="foot" id="info">Gemini · PostgreSQL en Neon</footer>
+    </main>
+  </div>
+
+  <template id="tplAnswer">
+    <article class="msg bot">
+      <p class="answer"></p>
+      <p class="explanation muted"></p>
+      <details class="sqlbox" open>
+        <summary><span class="op"></span> SQL generado <span class="meta"></span></summary>
+        <pre><code></code></pre>
+      </details>
+      <div class="result"></div>
+      <div class="actions"></div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
