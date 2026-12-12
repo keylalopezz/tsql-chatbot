@@ -1,0 +1,129 @@
+name: ci-cd
+
+# Cada push a main: pruebas contra PostgreSQL 18 real -> despliegue en Render -> verificación en producción
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'db/**'
+      - 'Dockerfile'
+      - '*.sln'
+      - 'global.json'
+      - '.github/workflows/ci-cd.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SERVICE_NAME: tsql-chatbot
+
+jobs:
+  test:
+    name: Pruebas con PostgreSQL 18
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tsql
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cargar la base TSQL (esquema, datos, vistas y rol de la app)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d tsql -v ON_ERROR_STOP=1 -q \
+            -f db/001_schema.sql -f db/002_data.sql -f db/003_views.sql \
+            -v app_password=ci_app_password -f db/004_app_role.sql
+          psql -h localhost -U postgres -d tsql -tA -c "SELECT 'órdenes cargadas: ' || count(*) FROM sales.orders"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Compilar
+        run: dotnet build TsqlChatbot.sln -c Release
+
+      - name: Pruebas (validador de SQL, flujo del chat y base real con el rol chatbot_app)
+        env:
+          TEST_DATABASE_URL: postgres://chatbot_app:ci_app_password@localhost:5432/tsql?sslmode=disable
+        run: dotnet test --solution TsqlChatbot.sln -c Release --no-build --report-trx --results-directory TestResults
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          F=$(find TestResults -name '*.trx' | head -1)
+          TOTAL=$(grep -o 'total="[0-9]*"' "$F" | head -1 | grep -o '[0-9]*')
+          PASS=$(grep -o 'passed="[0-9]*"' "$F" | head -1 | grep -o '[0-9]*')
+          echo "### Pruebas: $PASS de $TOTAL superadas contra PostgreSQL 18" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Construir la imagen Docker (la misma que construye Render)
+        run: docker build -t tsql-chatbot:ci .
+
+  deploy:
+    name: Despliegue en Render
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+    steps:
+      - name: Buscar el servicio
+        run: |
+          ID=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" \
+            "https://api.render.com/v1/services?name=$SERVICE_NAME&limit=1" | jq -r '.[0].service.id // empty')
+          if [ -z "$ID" ]; then
+            echo "El servicio todavía no existe: ejecuta infra.yml para crearlo." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "SERVICE_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Desplegar este commit
+        if: env.SERVICE_ID != ''
+        run: |
+          DEPLOY=$(curl -fsS -X POST -H "Authorization: Bearer $RENDER_API_KEY" -H "Content-Type: application/json" \
+            -d "{\"commitId\": \"$GITHUB_SHA\"}" "https://api.render.com/v1/services/$SERVICE_ID/deploys" | jq -r '.id')
+          echo "Deploy $DEPLOY del commit ${GITHUB_SHA::7}"
+          for _ in $(seq 1 90); do
+            STATUS=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" \
+              "https://api.render.com/v1/services/$SERVICE_ID/deploys/$DEPLOY" | jq -r '.status')
+            echo "Estado: $STATUS"
+            case "$STATUS" in live) break ;; *failed|canceled|deactivated) exit 1 ;; esac
+            sleep 10
+          done
+          test "$STATUS" = "live"
+
+      - name: Verificar la versión y hacer una pregunta real
+        if: env.SERVICE_ID != ''
+        run: |
+          URL=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" "https://api.render.com/v1/services/$SERVICE_ID" | jq -r '.serviceDetails.url')
+          for _ in $(seq 1 30); do
+            V=$(curl -fsS "$URL/api/info" | jq -r '.version' || true)
+            [ "$V" = "$GITHUB_SHA" ] && break
+            sleep 10
+          done
+          test "$V" = "$GITHUB_SHA"
+          curl -fsS "$URL/health" | jq .
+          RES=$(curl -fsS -X POST "$URL/api/chat" -H "Content-Type: application/json" \
+            -d '{"question":"¿Cuántos clientes hay en total?","history":[]}')
+          echo "$RES" | jq '{kind, sql, answer}'
+          test "$(echo "$RES" | jq -r '.kind')" = "answer"
+          {
+            echo "### Desplegado en Render"
+            echo "- URL: $URL"
+            echo "- Versión verificada: \`${GITHUB_SHA::7}\`"
+            echo "- Prueba en producción: «¿Cuántos clientes hay en total?»"
+            echo '```sql'
+            echo "$RES" | jq -r '.sql'
+            echo '```'
+            echo "- Respuesta: $(echo "$RES" | jq -r '.answer')"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,128 @@
+name: infra
+
+# Infraestructura como código: proyecto PostgreSQL en Neon + Web Service en Render (Terraform),
+# y migración de la base TSQL con psql.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra.yml'
+  workflow_dispatch:
+    inputs:
+      reload_data:
+        description: 'Volver a crear el esquema y cargar los datos de TSQL'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_OWNER_ID: ${{ secrets.RENDER_OWNER_ID }}
+      TF_VAR_neon_org_id: ${{ secrets.NEON_ORG_ID }}
+      TF_VAR_app_db_password: ${{ secrets.APP_DB_PASSWORD }}
+      TF_VAR_gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+      TF_VAR_repo_url: https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # El repositorio es público y sus artefactos se pueden descargar: el estado
+      # (que contiene secretos) se guarda cifrado con AES-256 y se descifra aquí.
+      - name: Recuperar el estado de Terraform (cifrado)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+        run: |
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow infra.yml --status completed --limit 10 --json databaseId -q '.[].databaseId'); do
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n terraform-state -D . 2>/dev/null; then
+              gpg --batch --quiet --pinentry-mode loopback --passphrase "$TF_STATE_PASSPHRASE" \
+                --decrypt --output terraform.tfstate terraform.tfstate.gpg
+              echo "Estado recuperado de la ejecución $id"; break
+            fi
+          done
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - run: terraform init -input=false
+      - run: terraform validate
+      - run: terraform plan -input=false -out=tfplan
+      - run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Migrar la base TSQL
+        env:
+          APP_DB_PASSWORD: ${{ secrets.APP_DB_PASSWORD }}
+          RELOAD: ${{ inputs.reload_data }}
+        run: |
+          OWNER_URI=$(terraform output -raw owner_connection_uri)
+          EXISTS=$(psql "$OWNER_URI" -tA -c "SELECT to_regclass('sales.orders') IS NOT NULL")
+          if [ "$EXISTS" != "t" ] || [ "$RELOAD" = "true" ]; then
+            echo "Creando el esquema y cargando los datos de TSQL"
+            psql "$OWNER_URI" -v ON_ERROR_STOP=1 -q -f ../db/001_schema.sql -f ../db/002_data.sql
+          fi
+          psql "$OWNER_URI" -v ON_ERROR_STOP=1 -q -f ../db/003_views.sql \
+            -v app_password="$APP_DB_PASSWORD" -f ../db/004_app_role.sql
+          psql "$OWNER_URI" -q -c "ANALYZE"
+          psql "$OWNER_URI" -tA -F ' | ' -c "
+            SELECT 'clientes', count(*) FROM sales.customers UNION ALL
+            SELECT 'productos', count(*) FROM production.products UNION ALL
+            SELECT 'órdenes', count(*) FROM sales.orders UNION ALL
+            SELECT 'líneas de detalle', count(*) FROM sales.orderdetails" | tee conteos.txt
+
+      - name: Desplegar la app
+        run: |
+          SERVICE_ID=$(terraform output -raw render_service_id)
+          DEPLOY=$(curl -fsS -X POST -H "Authorization: Bearer $RENDER_API_KEY" -H "Content-Type: application/json" \
+            -d "{\"commitId\": \"$GITHUB_SHA\"}" "https://api.render.com/v1/services/$SERVICE_ID/deploys" | jq -r '.id')
+          for _ in $(seq 1 90); do
+            STATUS=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" \
+              "https://api.render.com/v1/services/$SERVICE_ID/deploys/$DEPLOY" | jq -r '.status')
+            echo "Estado: $STATUS"
+            case "$STATUS" in live) break ;; *failed|canceled|deactivated) exit 1 ;; esac
+            sleep 10
+          done
+          test "$STATUS" = "live"
+          curl -fsS "$(terraform output -raw app_url)/health" | jq .
+
+      - name: Cifrar el estado con AES-256
+        if: always()
+        env:
+          TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+        run: |
+          if [ -f terraform.tfstate ]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$TF_STATE_PASSPHRASE" \
+              --symmetric --cipher-algo AES256 --output terraform.tfstate.gpg terraform.tfstate
+          fi
+
+      - name: Guardar el estado cifrado (artefacto, 90 días)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: terraform-state
+          path: infra/terraform.tfstate.gpg
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Resumen
+        run: |
+          {
+            echo "### Infraestructura"
+            echo "- App: $(terraform output -raw app_url)"
+            echo "- Neon: proyecto \`$(terraform output -raw neon_project_id)\` (PostgreSQL 18, aws-us-east-2)"
+            echo "- Host: \`$(terraform output -raw database_host)\`"
+            echo ""
+            echo "| Tabla | Filas |"
+            echo "|---|---|"
+            sed 's/^/| /; s/$/ |/' conteos.txt
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,38 @@
+name: reset-demo
+
+# La app es pública y permite modificar datos (con confirmación). Cada día se
+# vuelven a cargar los datos originales de TSQL para que la demo empiece limpia.
+on:
+  schedule:
+    - cron: '0 10 * * *'   # 05:00 en Perú
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_ORG_ID: ${{ secrets.NEON_ORG_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Obtener la conexión del dueño desde la API de Neon
+        run: |
+          API=https://console.neon.tech/api/v2
+          PID=$(curl -fsS -H "Authorization: Bearer $NEON_API_KEY" "$API/projects?org_id=$NEON_ORG_ID&search=tsql-chatbot" \
+            | jq -r '.projects[] | select(.name == "tsql-chatbot") | .id' | head -1)
+          URI=$(curl -fsS -H "Authorization: Bearer $NEON_API_KEY" \
+            "$API/projects/$PID/connection_uri?database_name=tsql&role_name=tsql_owner" | jq -r '.uri')
+          echo "::add-mask::$URI"
+          echo "OWNER_URI=$URI" >> "$GITHUB_ENV"
+
+      - name: Volver a cargar los datos originales
+        run: |
+          BEFORE=$(psql "$OWNER_URI" -tA -c "SELECT count(*) FROM sales.shippers")
+          psql "$OWNER_URI" -v ON_ERROR_STOP=1 -q -f db/002_data.sql
+          psql "$OWNER_URI" -q -c "ANALYZE"
+          AFTER=$(psql "$OWNER_URI" -tA -c "SELECT count(*) FROM sales.shippers")
+          echo "### Datos de la demo reiniciados (transportistas: $BEFORE → $AFTER)" >> "$GITHUB_STEP_SUMMARY"
