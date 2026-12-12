@@ -91,7 +91,13 @@ jobs:
         if: env.SERVICE_ID != ''
         run: |
           DEPLOY=$(curl -fsS -X POST -H "Authorization: Bearer $RENDER_API_KEY" -H "Content-Type: application/json" \
-            -d "{\"commitId\": \"$GITHUB_SHA\"}" "https://api.render.com/v1/services/$SERVICE_ID/deploys" | jq -r '.id')
+            -d "{\"commitId\": \"$GITHUB_SHA\"}" "https://api.render.com/v1/services/$SERVICE_ID/deploys" | jq -r '.id // empty')
+          # Si ya había un despliegue en curso, Render lo encola sin devolver id: se toma el último de este commit.
+          if [ -z "$DEPLOY" ]; then
+            sleep 5
+            DEPLOY=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" "https://api.render.com/v1/services/$SERVICE_ID/deploys?limit=5"               | jq -r --arg sha "$GITHUB_SHA" '[.[].deploy | select(.commit.id == $sha)][0].id // empty')
+          fi
+          test -n "$DEPLOY"
           echo "Deploy $DEPLOY del commit ${GITHUB_SHA::7}"
           for _ in $(seq 1 90); do
             STATUS=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" \
